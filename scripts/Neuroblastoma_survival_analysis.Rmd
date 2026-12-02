@@ -1,0 +1,1098 @@
+---
+title: "Neuroblastoma_survival_analysis"
+author: "Nigussu Yohannes"
+date: "2026-12-01"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    number_sections: false
+    code_folding: hide
+    code_download: true
+---
+
+## 1. Set up the analysis environment
+```{r}
+# 1.1 Load packages required for the analysis
+pacman::p_load(survminer, survival, tidyverse, gtsummary, here, webshot2, flextable, gt, survRM2, ggsurvfit, broom.helpers)
+```
+
+### Conceptual Framework
+
+![Directed acyclic graph of the study](Neuroblastoma_survival_DAG.png)
+
+## 2. Import the cleaned final analysis dataset
+```{r}
+# 2.1 Define the path to the cleaned dataset
+analysis_path<- here::here(
+ "data_clean", 
+"seer_analysis_cohort.rds" 
+)
+
+# 2.2 Check that the dataset exists
+stopifnot(file.exists(analysis_path))
+
+# 2.3 Import the dataset
+seer_analysis_cohort<- readRDS(analysis_path)
+
+# 2.4 Check the dimension of the dataset
+dim(seer_analysis_cohort)
+```
+
+## 3. Verify the primary analysis variables 
+```{r}
+# 3.1 Confirm the required variables are present
+stopifnot(all(
+  c("time_post36", "event_post36", "income_group") %in% colnames(seer_analysis_cohort)))
+
+# 3.2 Check the distribution of the primary exposure variables
+table(seer_analysis_cohort$income_group, useNA = "ifany")
+
+# 3.3 Check the distribution of the event indicator
+table(seer_analysis_cohort$event_post36, useNA = "ifany")
+
+# 3.4 Check the post-landmark follow-up time
+summary(seer_analysis_cohort$time_post36)
+
+# 3.5 Confirm the reference category for the income group variable
+levels(seer_analysis_cohort$income_group)
+```
+## 4. Descriptive statistics of the study population
+```{r}
+# 4.1 Create table 1: Characteristics of the study population by income group
+table1<- seer_analysis_cohort %>%
+  mutate(dx_year = factor(dx_year)) %>%
+  select(
+    income_group, 
+    age_group, 
+    sex, 
+    race_group, 
+    dx_year, 
+    stages) %>%
+  tbl_summary(
+    label = list(
+      age_group ~ "Age at diagnosis",
+      sex ~ "Sex",
+      race_group ~ "Race/Ethnicity",
+      dx_year ~ "Year of Diagnosis",
+      stages ~ "Stage at diagnosis"
+    ),
+    by = income_group,
+    statistic = list(all_categorical() ~ "{n} ({p}%)"),
+    missing = "ifany") %>%
+  add_overall() %>%
+  bold_labels()
+
+# 4.2 Format and display Table 1
+table1_gt<- table1 %>%
+  as_gt() %>%
+  tab_header(
+    title = md("**Table 1: Characteristics of the study population by County-level median household income group**")
+  )
+
+table1_gt
+
+# 4.3 Export Table 1 as high-quality PNG image
+output_dir<- here::here("outputs")
+dir.create(output_dir, showWarnings = FALSE, recursive = TRUE)
+
+gt::gtsave(
+  data = table1_gt,
+  filename = file.path(output_dir, "Table1_characteristics.png"),
+  expand = 10)
+```
+## 5. Overall Kaplan-Meier survival analysis
+```{r}
+# 5.1 Estimate the overall survival after the 36-month landmark time
+km_overall<- survfit(
+  Surv(time_post36, event_post36) ~ 1,
+  data = seer_analysis_cohort)
+
+# 5.2 Display the KM model summary
+km_overall
+
+# 5.3 Estimate survival at 60 months after the landmark (96 months after diagnosis)
+summary(km_overall, times= 60)
+
+# 5.4 Create survival estimates at 12 month intervals
+km_overall_table <- ggsurvfit::tidy_survfit(
+  km_overall,
+  times = c(12, 24, 36, 48, 60)
+) %>%
+  transmute(
+    `Follow-up (months)` = time,
+    `Number at risk` = n.risk,
+    `Survival probability` = sprintf("%.1f%%", estimate * 100),
+    `95% CI` = sprintf(
+      "%.1f%%–%.1f%%",
+      conf.low * 100,
+      conf.high * 100
+    )
+  ) %>%
+  gt() %>%
+  tab_header(
+    title = md("**Overall Kaplan–Meier Survival**"),
+    subtitle = "Survival following the 36-month survival landmark"
+  )
+
+km_overall_table
+
+# 5.5 Export the table
+gt::gtsave(
+  km_overall_table,
+  filename = here::here("outputs", "KM_overall_table.png"),
+  expand = 15
+)
+```
+### Interpretation of the overall kaplan-meier survival analysis
+- The KM analysis estimates an overall survival probability of 93.2% (95% CI= 91.5%-94.9%) at 60 months after three-year landmark survival. 
+- Of the 842 children who survived 3 years after diagnosis of childhood neuroblastoma, 55 died during the next 60-months of follow-up.
+- The median survival time was not reached because more than 50% of the cohort remained alive throughout the observation period.
+
+## 6. Plot the overall Kaplan-Meier survival curve
+```{r}
+km_overall_plot<- ggsurvplot(
+  km_overall,
+  data = seer_analysis_cohort,
+  conf.int = TRUE,
+  risk.table = TRUE,
+  xlab = "Months after the 36-month survival landmark",
+  ylab = "Overall survival probability",
+  title = "Overall survival following the 36-month survival landmark",
+  xlim = c(0, 60),
+  break.time.by = 12,
+  surv.scale = "percent",
+  ggtheme = theme_minimal())
+
+# Display the KM curve
+km_overall_plot
+
+# Export the KM plot
+dir.create(here::here("outputs"), showWarnings = FALSE)
+
+km_overall_figure <- arrange_ggsurvplots(
+  list(km_overall_plot),
+  print = FALSE) #arrange the curve and risk table into one figure
+
+ggsave(
+  filename = here::here("outputs", "KM_overall_survival.png"),
+  plot = km_overall_figure,
+  width = 11,
+  height = 7,
+  units = "in",
+  dpi = 300,
+  bg = "white"
+)
+```
+## 7. Kaplan-Meier survival by county-level income
+```{r}
+# 7.1 Fit KM survival curves by income group
+km_income<- survfit(
+  Surv(time_post36, event_post36) ~ income_group,
+  data = seer_analysis_cohort)
+
+# 7.2 Display the KM results
+km_income
+
+# 7.3 Estimate the survival at 60 months after the landmark (96 months after diagnosis)
+summary(km_income, times = 60)
+
+# 7.4 Create KM survival estimate table by income group
+km_income_table <- ggsurvfit::tidy_survfit(
+  km_income,
+  times = c(12, 24, 36, 48, 60)
+) %>%
+  mutate(
+    income_group = sub("^income_group=", "", as.character(strata)),
+    survival = sprintf(
+      "%.1f%% (%.1f–%.1f)",
+      estimate * 100,
+      conf.low * 100,
+      conf.high * 100
+    )
+  ) %>%
+  select(income_group, time, survival) %>%
+  pivot_wider(
+    names_from = time,
+    values_from = survival,
+    names_prefix = "Month "
+  ) %>%
+  mutate(
+    income_group = factor(
+      income_group,
+      levels = c("Higher income", "Lower income")
+    )
+  ) %>%
+  arrange(income_group) %>%
+  gt() %>%
+  cols_label(
+    income_group = "County-level income"
+  ) %>%
+  tab_header(
+    title = md("**Kaplan–Meier Survival by County-Level Income**"),
+    subtitle = "Survival following the 36-month survival landmark"
+  ) %>%
+  tab_source_note(
+    source_note = md(
+      "Values are survival probabilities (%) with 95% confidence intervals."
+    )
+  ) %>%
+  tab_options(
+    table.font.size = px(13),
+    data_row.padding = px(12)
+  )
+
+# Display the table
+km_income_table
+
+# Save the table
+gt::gtsave(
+  km_income_table,
+  filename = here::here("outputs", "KM_income_table.png"),
+  expand = 15
+)
+```
+### Interpretation of the overall KM survival bu income group
+- The KM analysis showed differences in survival probabilities by county-level median household income. At the 60-months following the three year survival landmark, the estimated survival probability was 95.77% (95% CI= 93.8% -97.8%) among children residing in higher-income counties and 90.9% (95$ CI= 88.2% - 93.7%) among those residing in lower-income counties. This represents a survival difference of ~4.9 percentage points, with higher survival observed among children from higher-income counties.
+
+## 8. Plot KM survival curves by county income group
+```{r}
+# 8.1 Plot KM curves with 95% CI and log-rank p-value
+km_income_plot <- ggsurvplot(
+  km_income,
+  data = seer_analysis_cohort,
+  conf.int = TRUE,
+  pval = TRUE,
+  risk.table = TRUE,
+  tables.theme = clean_theme(),
+  xlab = "Months after the 36-month survival landmark",
+  ylab = "Survival probability",
+  title = "Post-landmark survival by county-level income",
+  legend.title = "County-level income",
+  legend.labs = c("Higher income", "Lower income"),
+  xlim = c(0, 60),
+  break.time.by = 12,
+  surv.scale = "percent",
+  ggtheme = theme_minimal()
+)
+
+# Display the figure
+km_income_plot
+
+# Save the complete figure
+km_income_figure <- arrange_ggsurvplots(
+  list(km_income_plot),
+  print = FALSE
+)
+
+ggsave(
+  filename = here::here("outputs", "KM_income_survival.png"),
+  plot = km_income_figure,
+  width = 11,
+  height = 7,
+  units = "in",
+  dpi = 300,
+  bg = "white"
+)
+
+
+
+```
+## 9. Log-rank test
+```{r}
+# 9.1 perform the log-rank test
+logrank_income<- survdiff(
+  Surv(time_post36, event_post36) ~ income_group,
+  data = seer_analysis_cohort)
+
+# 9.2 Display the log-rank test
+logrank_income
+
+# 9.3 Calculate the p-value from the chi-square statistics
+logrank_p_value <- pchisq(
+  logrank_income$chisq,
+  df = length(logrank_income$n) - 1,
+  lower.tail = FALSE
+)
+
+# 9.4 Create a clean log-rank test table
+logrank_table <- tibble(
+  Comparison = "Higher vs. lower income",
+  `Chi-square` = round(logrank_income$chisq, 2),
+  `df` = length(logrank_income$n) - 1,
+  `p-value` = sprintf("%.3f", logrank_p_value)
+) %>%
+  gt() %>%
+  tab_header(
+    title = md("**Log-Rank Test: Survival by County-Level Income**"),
+    subtitle = "60 months following the 36-month landmark"
+  ) %>%
+  tab_options(
+    table.font.size = px(15),
+    data_row.padding = px(12)
+  )
+
+# Display the table
+logrank_table
+
+# Save as PNG for PowerPoint
+gt::gtsave(
+  logrank_table,
+  filename = here::here("outputs", "Logrank_income_table.png"),
+  expand = 15
+)
+```
+### Interpretation of log-rank test
+- The log-rank test identified a statistically significant difference in survival distributions between children residing in higher- and lower-income counties (X2= 7.73, df= 1, p=0.005). KM estimates indicate poorer survival among children living in lower-income counties during the 60-months follow-up period after the 36-month survival landmark.
+
+## 10. Unadjusted Cox proportional hazards regression
+```{r}
+# 10.1 Fit unadjusted Cox PH model with exposure- County-level median household income and outcome: Mortality during the 60-month post-landmark period
+cox_unadjusted <- coxph(
+  Surv(time_post36, event_post36) ~ income_group,
+  data = seer_analysis_cohort)
+
+# 10.2 Display the model results
+summary(cox_unadjusted)
+
+# 10.3 Create unadjusted cox regression table
+cox_unadjusted_table <- tbl_regression(
+  cox_unadjusted,
+  exponentiate = TRUE,
+  label = list(income_group ~ "County-level income")
+) %>%
+  modify_header(
+    label ~ "**Predictor**",
+    estimate ~ "**Hazard Ratio**"
+  ) %>%
+  bold_labels()
+
+# 10.4 Format table
+cox_unadjusted_gt <- cox_unadjusted_table %>%
+  as_gt() %>%
+  gt::tab_header(
+    title = gt::md("**Unadjusted Cox Proportional Hazards Regression**"),
+    subtitle = "Mortality during 60 months following the 36-month landmark"
+  )
+
+cox_unadjusted_gt
+
+# 10.5 Export
+gt::gtsave(
+  cox_unadjusted_gt,
+  filename = here::here("outputs", "Cox_unadjusted_table.png"),
+  expand = 15
+)
+```
+### Interpretation of unadjusted Cox PH regression
+- The unadjusted Cox PH regression shows that children living in lower-income counties had a significantly higher mortality hazard than those living in higher-income counties (HR= 2.23, 95% CI= 1.25- 4.00, p= 0.00679). This estimate does not account for potential confounding by other demographic or clinical characteristics.
+
+## 11. Adjusted Cox proportional hazards regression
+```{r}
+# 11.1 Fit a multivariable cox PH model adjusting for age at diagnosis, sex, race/ethnicity,and year of diagnosis
+cox_adjusted <- coxph(
+  Surv(time_post36, event_post36) ~ income_group + age_group + sex + race_group + dx_year,
+  data = seer_analysis_cohort)
+
+# display the model
+summary(cox_adjusted)
+```
+### Interpretation of the adjusted Cox PH regression
+- The multivariable adjusted cox PH model shows mortality hazard (aHR= 2.23, 95% CI= 1.17-3.87, p=0.014) compared to children living in higher-income counties, after adjusting for age at diagnosis, sex, race, and diagnosis year.
+- However, the model produced a convergence warning and infinite confidence intervals for the age group 10-14 years. This category had an extremely small estimated hazard ratio indicating that the model is not reliable.
+
+## 12. Investigate the Cox model convergence warning
+```{r}
+table(seer_analysis_cohort$age_group, 
+      seer_analysis_cohort$event_post36)
+```
+### Interpretation
+- The age group 10-14 years had zero event (death) during the follow-up period and this absence of events can explain the cause for the models infinite confidence interval or convergence warning.
+
+- Age at diagnosis is available as a continuous variable in the dataset and I will evaluate its relationship with the outcome variable using a restricted cubic spline model; to assess whether the relationship is linear or non-linear. 
+
+- If the relationship is linear, I will use age as a continuous variable in the cox regression model. If the relationship is non-linear, I will create and use new age categories that combines age 5-9 years with age 10-14 years (under 1 year, 1-4 years, and 5-14 years) in the cox regression model. 
+
+```{r}
+# Assess whether age at diagnosis has a nonlinear association with mortality in the adjusted Cox regression model.
+
+# 1. Fit the adjusted Cox model with age as a continuous variable
+cox_age_continuous <- coxph(
+  Surv(time_post36, event_post36) ~
+    income_group + age_numeric + sex + race_group + dx_year,
+  data = seer_analysis_cohort
+)
+
+# 2. Fit the adjusted Cox model with a natural cubic spline for age
+cox_age_spline <- update(
+  cox_age_continuous,
+  . ~ . - age_numeric + splines::ns(age_numeric, df = 3)
+)
+
+# 3. Compare the linear and nonlinear age specifications
+anova(cox_age_continuous, cox_age_spline, test = "Chisq")
+
+```
+### Interpretation
+- The likelihood ratio test showed that the Cox model using natural cubic splines for age provided significantly better fit than the model assuming a linear age effect (X2= 25.33, df=2, p<0.001). This provides evidence that the relationship between age at diagnosis and the log mortality hazard is nonlinear.
+
+- Therefore, I will recode the age groups into three categories (under 1 year, 1-4 years, and 5-14 years) to avoid the convergence warning and infinite confidence intervals in the adjusted Cox regression model.
+
+## 13. Recode age groups for Cox regression
+```{r}
+# Recode age groups
+seer_analysis_cohort<- seer_analysis_cohort %>%
+  mutate(
+    age_group_new = case_when(
+      age_group == "under 1 year" ~ "Under 1 year",
+      age_group == "1-4 years" ~ "1-4 years",
+      age_group %in% c("5-9 years", "10-14 years") ~ "5-14 years",
+      TRUE ~ NA_character_
+    ),
+    age_group_new = factor(
+      age_group_new,
+      levels = c("Under 1 year", "1-4 years", "5-14 years")
+    )
+  )
+
+# Check the distribution of events by the new age categories
+table(seer_analysis_cohort$age_group_new,
+      seer_analysis_cohort$event_post36,
+      useNA = "ifany")
+```
+### Interpretation
+- Now after recording, all three categories contain observed deaths and will be used in the subsequent adjusted Cox PH regression analysis.
+
+## 14. Refit the adjusted Cox PH model
+```{r}
+# 14.1 Refit the adjusted Cox PH model with the new age categories
+cox_adjusted_new<- coxph(
+  Surv(time_post36, event_post36) ~ income_group + age_group_new + sex + race_group + dx_year,
+  data = seer_analysis_cohort
+)
+
+# 14.2 Display the new model
+summary(cox_adjusted_new)
+
+# 14.3 Create a new adjusted Cox regression table
+cox_adjusted_new_table <- tbl_regression(
+  cox_adjusted_new,
+  exponentiate = TRUE,
+  label = list(
+    income_group ~ "County-level income",
+    age_group_new ~ "Age at diagnosis",
+    sex ~ "Sex",
+    race_group ~ "Race/Ethnicity",
+    dx_year ~ "Year of Diagnosis"),
+      pvalue_fun = (function(x) gtsummary::style_pvalue(x, digits = 3)),
+  ) %>%
+  modify_header(
+    label ~ "**Predictor**",
+    estimate ~ "**Hazard Ratio**",
+    conf.low ~ "**95% CI**",
+    p.value ~ "**p-value**"
+  ) %>%
+  bold_labels()
+
+# 14.4 Format the table for display
+cox_adjusted_new_gt <- cox_adjusted_new_table %>%
+  as_gt() %>%
+  gt::tab_header(
+    title = gt::md("**Adjusted Cox Proportional Hazards Regression**"),
+    subtitle = "Mortality during 60 months following the 36-month survival landmark"
+  )%>%
+  gt::tab_source_note(
+    source_note = "Adjusted for age at diagnosis, sex, race/ethnicity, and year of diagnosis. N= 834; deaths= 55."
+  )%>%
+  gt::tab_options(
+    table.font.size = px(15),
+    data_row.padding = px(10)
+  )
+
+cox_adjusted_new_gt
+
+# 14.5 Export
+gt::gtsave(
+  cox_adjusted_new_gt,
+  filename = here::here("outputs", "Cox_adjusted_new_table.png"),
+  expand = 15
+)
+```
+### Interpretation
+- The adjusted Cox PH model included 834 children and 55 observed deaths. 8 observations were excluded because of missing race/ethnicity information.
+
+- Children residing in lower-income counties had 2.1 times the mortality hazard (HR= 2.10, 95% CI= 1.16-3.83, p=0.015) compared to those residing in higher income counties after adjusting for age at diagnosis, sex, race/ethnicity, and year of diagnosis.
+
+- Compared with children diagnosed before one year of age, those diagnosed at ages 1-4 years (HR=3.84, 95% CI= 1.61-9.13, p=0.002) and 5-14 years (HR= 4.96, 95% CI= 1.88-13.0, p=0.001) had significantly higher mortality hazards during the 60 month post-landmark follow-up period.
+
+## 15. Check the proportional hazards assumption for county-level income
+```{r}
+# Assess the proportional hazards assumption using log-log plots
+# Create output directory
+dir.create(here::here("outputs"), showWarnings = FALSE,
+           recursive = TRUE)
+
+# Function to generate, display, and export log-log survival plots
+plot_loglog <- function(variable, title, colors, filename) {
+
+  # Estimate Kaplan-Meier survival by the selected variable
+  fit <- survfit(
+    reformulate(variable, response = "Surv(time_post36, event_post36)"),
+    data = seer_analysis_cohort
+  )
+
+  # Define plotting function
+  draw_plot <- function() {
+    plot(
+      fit,
+      fun = "cloglog",
+      col = colors,
+      lty = seq_along(colors),
+      lwd = 2,
+      main = title,
+      xlab = "Months after the 36-month landmark (log scale)",
+      ylab = "log(-log(S(t)))"
+    )
+
+    legend(
+      "topleft",
+      legend = levels(seer_analysis_cohort[[variable]]),
+      col = colors,
+      lty = seq_along(colors),
+      lwd = 2,
+      bty = "n",
+      cex = 0.8
+    )
+  }
+
+  # Display plot
+  draw_plot()
+
+  # Export high-resolution PNG
+  png(
+    filename = here::here("outputs", filename),
+    width = 11, height = 7,
+    units = "in", res = 300,
+    bg = "white"
+  )
+
+  draw_plot()
+  dev.off()
+}
+
+# Log-log plot for county-level income
+plot_loglog(
+  "income_group",
+  "County-level income: Log-log survival plot",
+  c("black", "red"),
+  "loglog_income.png"
+)
+
+# 16. Log-log plot for age at diagnosis
+plot_loglog(
+  "age_group_new",
+  "Age at diagnosis: Log-log survival plot",
+  c("black", "red", "blue"),
+  "loglog_age.png"
+)
+
+# 17. Log-log plot for race/ethnicity
+plot_loglog(
+  "race_group",
+  "Race/Ethnicity: Log-log survival plot",
+  c("black", "red", "blue", "darkgreen"),
+  "loglog_race.png"
+)
+
+```
+
+### Interpretation of the log-log survival plot for county-level income
+- The log-log survival curves for the higher- and lower-income groups appeared approximately parallel, suggesting no obvious violation of the PH assumption for the county-level income variable in the adjusted Cox regression model.
+
+### Interpretation of the log-log survival plot for age at diagnosis
+- The log-log survival curves for the three age-at-diagnosis categories shows some non-parallelism during the follow-up period, suggesting a possible violation of the PH assumptions for age at diagnosis.
+
+### Interpretation of the log-log survival plot for race/ethnicity
+- The log-log survival curves for race/ethnicity shows some non-parallelism during the post-landmark follow-up period, suggesting a possible violation of the PH assumptions for race/ethnicity.
+
+## 16. Schoenfeld goodness-of-fit test 
+```{r}
+# Test proportional hazards assumption for the adjusted model
+test.ph1 <- cox.zph(cox_adjusted_new, terms = TRUE)
+
+# Display the Schoenfeld test results
+test.ph1
+
+# Create PH assumption test table
+ph_table <- as.data.frame(test.ph1$table) %>%
+  tibble::rownames_to_column("Variable") %>%
+  mutate(
+    Variable = dplyr::recode(
+      Variable,
+      income_group = "County-level income",
+      age_group_new = "Age at diagnosis",
+      sex = "Sex",
+      race_group = "Race/Ethnicity",
+      dx_year = "Diagnosis year",
+      GLOBAL = "Global test"
+    )
+  ) %>%
+  gt() %>%
+  cols_label(
+    Variable = "Predictor",
+    chisq = "Chi-square",
+    df = "df",
+    p = "p-value"
+  ) %>%
+  fmt_number(columns = chisq, decimals = 2) %>%
+  fmt_number(columns = p, decimals = 3) %>%
+  tab_header(
+    title = "Proportional Hazards Assumption Test",
+    subtitle = "Schoenfeld residual test for the adjusted Cox model"
+  )
+
+ph_table
+
+# Export
+gt::gtsave(
+  ph_table,
+  filename = here::here("outputs", "cox_PH_test_table.png"),
+  expand = 15
+)
+```
+### Interpretation of the Schoenfeld goodness-of-fit test
+- The Schoenfeld residual test showed no statistically significant evidence of a PH violation for county-level income (p=0.671), sex(p=0.090), and diagnosis year (p=0.621).
+- However, age at diagnosis (p=0.040) and race/ethnicity (p=0.011) showed statistically significant evidence of non-proportional hazards, indicating that the proportional hazards assumption may not hold for these variables in the adjusted Cox regression model.
+
+- The global test was also statistically significant (p=0.014) indicating that the PH assumption was not adequately supported for the overall adjusted Cox model.
+
+## 17. Schoenfeld residuals plots
+```{r}
+# 17.1 Base R Schoenfeld residual plots
+plot(test.ph1, resid = TRUE)
+
+# Export the base R plots
+png(
+  filename = here::here("outputs", "Cox_schoenfeld_base.png"),
+  width = 14, height = 9,
+  units = "in", res = 300, bg = "white"
+)
+
+plot(test.ph1, resid = TRUE)
+dev.off()
+
+
+# 17.2 Alternative visualization using survminer
+ggcoxzph(test.ph1)
+
+# Export the ggcoxzph plots
+png(
+  filename = here::here("outputs", "Cox_schoenfeld_ggcoxzph.png"),
+  width = 14, height = 9,
+  units = "in", res = 300, bg = "white"
+)
+
+print(ggcoxzph(test.ph1))
+dev.off()
+
+
+# 17.3 Schoenfeld residual diagnostics
+schoenfeld_diagnostics <- ggcoxdiagnostics(
+  cox_adjusted_new,
+  type = "schoenfeld",
+  ggtheme = theme_bw()
+)
+
+# Display the diagnostic plot
+print(schoenfeld_diagnostics)
+
+# Export the diagnostic plot
+ggsave(
+  filename = here::here("outputs", "Cox_schoenfeld_diagnostics.png"),
+  plot = schoenfeld_diagnostics,
+  width = 14, height = 9,
+  units = "in", dpi = 300,
+  bg = "white"
+)
+
+```
+### Interpretation of the Schoenfeld residual plots
+- The Schoenfeld residual plots suggest possible time-varying effects for age at diagnosis and race/ethnicity, consistent with their statistically significant PH tests. 
+
+## 18. Stratified Cox proportional hazards regression
+```{r}
+# Stratified Cox regression by age at diagnosis since the Schoenfeld test identified a PH violation for age at diagnosis.
+# This allows different baseline hazards for each age group while estimating the association between county-level income and post-landmark mortality.
+cox_age_stratified <- coxph(
+  Surv(time_post36, event_post36) ~
+    income_group + sex + race_group + dx_year +
+    strata(age_group_new),
+  data = seer_analysis_cohort
+)
+
+# Display the stratified Cox model results
+summary(cox_age_stratified)
+
+# Reassess the proportional hazards assumption
+
+# Reassess the proportional hazards assumption
+age_strat_ph <- cox.zph(cox_age_stratified, terms = TRUE)
+
+# Display the Schoenfeld test results
+age_strat_ph
+
+# Extract the test results for inclusion in the regression table
+ph_results <- age_strat_ph$table
+
+# Format the PH test results
+ph_note <- sprintf(
+  paste0(
+    "Schoenfeld PH test (p-values): Income = %.3f; ",
+    "Sex = %.3f; Race/Ethnicity = %.3f; ",
+    "Diagnosis year = %.3f."
+  ),
+  ph_results["income_group", "p"],
+  ph_results["sex", "p"],
+  ph_results["race_group", "p"],
+  ph_results["dx_year", "p"]
+)
+
+global_note <- sprintf(
+  "Global PH test: Chi-square = %.2f, df = %d, p = %.3f.",
+  ph_results["GLOBAL", "chisq"],
+  as.integer(ph_results["GLOBAL", "df"]),
+  ph_results["GLOBAL", "p"]
+)
+
+# Creating a clean table
+cox_age_stratified_table <- tbl_regression(
+  cox_age_stratified,
+  exponentiate = TRUE,
+  label = list(
+    income_group ~ "County-level income",
+    sex ~ "Sex",
+    race_group ~ "Race/Ethnicity",
+    dx_year ~ "Year of diagnosis"
+  ),
+  pvalue_fun = function(x) gtsummary::style_pvalue(x, digits = 3)
+) %>%
+  modify_header(
+    label ~ "**Predictor**",
+    estimate ~ "**Adjusted HR**",
+    conf.low ~ "**95% CI**",
+    p.value ~ "**p-value**"
+  ) %>%
+  bold_labels()
+
+# Format the table
+cox_age_stratified_gt <- cox_age_stratified_table %>%
+  as_gt() %>%
+  gt::tab_header(
+    title = "Age-Stratified Cox Proportional Hazards Regression",
+    subtitle = "Mortality during 60 months after the 36-month survival landmark"
+  ) %>%
+  gt::tab_source_note(
+  source_note = "Stratified by age at diagnosis; adjusted for sex, race/ethnicity, and diagnosis year. N = 834; deaths = 55."
+) %>%
+gt::tab_source_note(
+  source_note = ph_note
+) %>%
+gt::tab_source_note(
+  source_note = global_note
+) %>%
+gt::tab_options(
+    table.font.size = gt::px(15),
+    data_row.padding = gt::px(10)
+  )
+
+# Display the table
+cox_age_stratified_gt
+
+# Export high-resolution PNG for PowerPoint
+gt::gtsave(
+  cox_age_stratified_gt,
+  filename = here::here("outputs", "cox_age_stratified_table.png"),
+  expand = 15
+)
+
+```
+### Interpretation of the age-stratified Cox PH regression
+- The age stratified Cox regression model allows different baseline hazard functions across the three age categories. After accounting for age through strtification and adjusting for sex, race/ethnicity, and diagnosis year, children living in lower-income counties have approcximately twice the mortality hazard compared with those living in higher-income counties (HR= 2.10, 95% CI= 1.16-3.83, p=0.015).
+
+- However the Schoenfeld residual test still remained to indicate non-proportional hazards for race/ethnicity (p=0.033) and global test (p=0.047). Therefore, stratification by age alone did not fully address the PH violation.
+
+## 19. Stratified Cox regression by age and race/ethnicity
+```{r}
+# Cox regression stratified by age and race/ethnicity. 
+# This allows different baseline hazards for each age-race combination while estimating the association between county-level income and post-landmark mortality.
+
+cox_age_race_stratified <- coxph(
+  Surv(time_post36, event_post36) ~
+    income_group + sex + dx_year +
+    strata(age_group_new, race_group),
+  data = seer_analysis_cohort
+)
+
+# Display the model results
+summary(cox_age_race_stratified)
+
+# Reassess the proportional hazards assumption
+age_race_ph<- cox.zph(cox_age_race_stratified, terms = TRUE)
+
+age_race_ph
+
+
+# Create a clean table for the age- and race-stratified Cox model
+cox_age_race_table <- tbl_regression(
+  cox_age_race_stratified,
+  exponentiate = TRUE,
+  label = list(
+    income_group ~ "County-level income",
+    sex ~ "Sex",
+    dx_year ~ "Year of diagnosis"
+  ),
+  pvalue_fun = function(x) gtsummary::style_pvalue(x, digits = 3)
+) %>%
+  modify_header(
+    label ~ "**Predictor**",
+    estimate ~ "**Adjusted HR**",
+    conf.low ~ "**95% CI**",
+    p.value ~ "**p-value**"
+  ) %>%
+  bold_labels()
+
+# Extract Schoenfeld PH test results
+ph_results <- age_race_ph$table
+
+# Create footnotes for the PH test results
+ph_note <- sprintf(
+  "Schoenfeld PH test (p-values): Income = %.3f; Sex = %.3f; Diagnosis year = %.3f.",
+  ph_results["income_group", "p"],
+  ph_results["sex", "p"],
+  ph_results["dx_year", "p"]
+)
+global_note <- sprintf(
+  "Global PH test: Chi-square = %.2f, df = %d, p = %.3f.",
+  ph_results["GLOBAL", "chisq"],
+  as.integer(ph_results["GLOBAL", "df"]),
+  ph_results["GLOBAL", "p"]
+)
+
+# Format the table for PowerPoint
+cox_age_race_gt <- cox_age_race_table %>%
+  as_gt() %>%
+  gt::tab_header(
+    title = "Age- and Race-Stratified Cox Regression",
+    subtitle = "Mortality during 60 months following the 36-month survival landmark"
+  ) %>%
+  gt::tab_source_note(
+    source_note = "Stratified by age at diagnosis and race/ethnicity; adjusted for sex and diagnosis year. N = 834; deaths = 55."
+  ) %>%
+  gt::tab_source_note(source_note = ph_note) %>%
+  gt::tab_source_note(source_note = global_note) %>%
+  gt::tab_options(
+    table.font.size = gt::px(15),
+    data_row.padding = gt::px(10)
+  )
+
+# Display the table
+cox_age_race_gt
+
+# Export as a high-resolution PNG for PowerPoint
+gt::gtsave(
+  cox_age_race_gt,
+  filename = here::here("outputs", "cox_age_race_stratified_table.png"),
+  expand = 15
+)
+
+```
+### Interpretation of the age- and race-stratified Cox PH regress
+- After stratifying by age and race/ethnicity, those living in lower-income counties have 2.13 times the mortality hazard (HR= 2.13, 95% CI= 1.17-2.88, ,p=0.013) compared to those living in higher-income counties, after adjusting for sex and diagnosis year.
+
+- The Schoenfeld goodness of fit test shows no statistically significant evidence of proportional hazards violations for county-level income (p=0.390), sex (p= 0.130), or diagnosis year (p=0.650) The global test is also not statistically significant (p= p=0.351).
+
+## 20. Examine influential observations in the stratified Cox model
+```{r}
+influence_plot <- ggcoxdiagnostics(
+  cox_age_race_stratified,
+  type = "dfbeta",
+  sline = TRUE,
+  ggtheme = theme_bw()
+)
+
+# Display the diagnostic plot
+influence_plot
+
+# Export
+ggsave(
+  filename = here::here("outputs", "cox_influence_diagnostics.png"),
+  plot = influence_plot,
+  width = 11,
+  height = 7,
+  dpi = 300,
+  bg = "white"
+)
+```
+### Interpretation of influential observations
+- Most observations had residuals close to zero, suggesting limited individual influence, whereas few observations has relatively larger DFBETS values (maximum value of 0.072 for county-level income). However no observations were excluded based on these diagnostics.
+
+## 21. Restricted Mean Survival Time (RMST) Analysis
+```{r}
+#  Unadjusted RMST comparison by county-level income
+# Define income groups:0 = Higher income (reference), 1 = Lower income
+income_arm <- as.integer(
+  seer_analysis_cohort$income_group == "Lower income"
+)
+
+# Estimate RMST over 60 months after the landmark
+rmst_income <- rmst2(
+  time = seer_analysis_cohort$time_post36,
+  status = seer_analysis_cohort$event_post36,
+  arm = income_arm,
+  tau = 60
+)
+
+# Display results
+print(rmst_income)
+
+
+# Create a clean unadjusted RMST table
+
+# Extract RMST estimates for each income group
+rmst_high <- rmst_income$RMST.arm0$rmst
+rmst_low  <- rmst_income$RMST.arm1$rmst
+
+# Extract the between-group RMST difference
+rmst_diff <- rmst_income$unadjusted.result[1, ]
+
+# Create a summary table
+rmst_table <- tibble(
+  `County-level income` = c(
+    "Higher income",
+    "Lower income",
+    "Difference (lower - higher)"
+  ),
+  `RMST (months)` = sprintf(
+    "%.2f",
+    c(rmst_high[1], rmst_low[1], rmst_diff[1])
+  ),
+  `95% CI` = sprintf(
+    "%.2f to %.2f",
+    c(rmst_high[3], rmst_low[3], rmst_diff[2]),
+    c(rmst_high[4], rmst_low[4], rmst_diff[3])
+  ),
+  `p-value` = c(
+    "—", "—", sprintf("%.3f", rmst_diff[4])
+  )
+) %>%
+  gt() %>%
+  tab_header(
+    title = "Restricted Mean Survival Time by County-Level Income",
+    subtitle = "Unadjusted RMST over 60 months after the 36-month survival landmark"
+  ) %>%
+  tab_style(
+    style = cell_text(weight = "bold"),
+    locations = cells_body(rows = 3)
+  ) %>%
+  tab_source_note(
+    source_note = "RMST = restricted mean survival time; CI = confidence interval. Difference = lower income minus higher income."
+  ) %>%
+  tab_options(
+    table.font.size = px(15),
+    data_row.padding = px(12)
+  )
+
+# Display the table
+rmst_table
+
+# Export as a high-quality PNG for PowerPoint
+gt::gtsave(
+  rmst_table,
+  filename = here::here("outputs", "RMST_unadjusted_table.png"),
+  expand = 15
+)
+
+```
+### Interpretation of RMST
+- The restricted mean survival time was 58.59 months (95% CI= 57.82-59.36) among children living in higher-income counties and  56.65 months (95% CI= 55.55-57.75) among those living in lower-income counties.
+
+- Children residing in lower-income counties experience an estimated 1.94 fewer months of survival during the 60 months follow-up period compared with those in higher-income counties (RMST difference= -1.94 months, 95% CI= -3.28 to -0.60, p= 0.005).
+## 22. Adjusted RMST analysis (60-month follow-up)
+```{r}
+# Keep complete cases for the adjustment variables
+rmst_data <- seer_analysis_cohort %>%
+  select(time_post36, event_post36, income_group,
+         age_group_new, sex, race_group, dx_year) %>%
+  drop_na()
+
+# Create dummy variables for categorical covariates
+covariates <- model.matrix(
+  ~ age_group_new + sex + race_group + dx_year,
+  data = rmst_data
+)[, -1, drop = FALSE]
+
+# Fit adjusted RMST model
+rmst_adjusted <- rmst2(
+  time = rmst_data$time_post36,
+  status = rmst_data$event_post36,
+  arm = as.integer(rmst_data$income_group == "Lower income"),
+  tau = 60,
+  covariates = covariates
+)
+
+print(rmst_adjusted)
+
+# Extract the adjusted between-group comparisons from rmst2.
+
+rmst_results <- rmst_adjusted$adjusted.result
+
+# Create the summary table
+rmst_adjusted_table <- tibble(
+  Comparison = c(
+    "RMST difference (months)",
+    "RMST ratio",
+    "RMTL ratio"
+  ),
+  Estimate = sprintf("%.3f", rmst_results[, "Est."]),
+  `95% CI` = sprintf(
+    "%.3f to %.3f",
+    rmst_results[, "lower .95"],
+    rmst_results[, "upper .95"]
+  ),
+  `p-value` = sprintf("%.3f", rmst_results[, "p"])
+) %>%
+  gt() %>%
+  tab_header(
+    title = "Adjusted Restricted Mean Survival Time Analysis",
+    subtitle = "60 months following the 36-month survival landmark"
+  ) %>%
+  tab_style(
+    style = cell_text(weight = "bold"),
+    locations = cells_body(rows = 1)
+  ) %>%
+  tab_source_note(
+    source_note = paste(
+      "Lower income compared with higher income.",
+      "Adjusted for age at diagnosis, sex, race/ethnicity,",
+      "and diagnosis year. N = 834; deaths = 55."
+    )
+  ) %>%
+  tab_options(
+    table.font.size = px(15),
+    data_row.padding = px(12)
+  )
+
+# Display the table
+rmst_adjusted_table
+
+# Export as a high-resolution PNG for PowerPoint
+gt::gtsave(
+  rmst_adjusted_table,
+  filename = here::here("outputs", "RMST_adjusted_table.png"),
+  expand = 15
+)
+
+```
+### Interpretation of the adjusted RMST
+- After adjusting for age at diagnosis, sex, race/ethnicity, and diagnosis year, children residing in lower-income counties have an estimated 1.83 (RMST= -1.83, 95% CI= -3.15 to - 0.51, p=0.007) fewer months of restricted mean survival over the 60 months following the three-year survival landmark compared with children living in higher-income counties.

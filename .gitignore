@@ -1,0 +1,19 @@
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+.positai
+
+# SEER patient-level datasets
+/data_raw/
+/data_clean/
+
+# macOS files
+.DS_Store
+
+# SEER patient-level datasets
+/data_raw/
+/data_clean/
+
+# macOS files
+.DS_Store

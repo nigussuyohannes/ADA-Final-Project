@@ -1,0 +1,698 @@
+---
+title: "Neuroblastoma conditional survival"
+author: "Nigussu Yohannes"
+date: "2026-11-24"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    number_sections: false
+    code_folding: hide
+    code_download: true
+---
+## 1. Project set up and data management
+```{r}
+# 1.1 Install and load required R packages
+pacman:: p_load(survival, ggfortify, survminer, readxl, ggplot2, tidyverse, here, gtsummary, DiagrammeR, DiagrammeRsvg, rsvg)
+
+# 1.2 Identify the root directory of the R project
+project_root<- here::here()
+  # 1.2.1 Verify the project root directory
+project_root
+
+# 1.3 Create sub directories for raw data, cleaned data, scripts, and outputs
+dir.create("data_raw", showWarnings = FALSE)
+dir.create("data_clean", showWarnings = FALSE)
+dir.create("scripts", showWarnings = FALSE)
+dir.create("outputs", showWarnings = FALSE)
+
+# 1.4 Check the location of the original SEER data export
+raw_data_path<- here::here("data_raw", "Neuroblastoma_2010_2015.csv")
+
+# 1.5 Verify the existence of the raw data file
+if (!file.exists(raw_data_path)) {
+  stop(
+    "Original SEER dataset not found.\n",
+    "Please obtain the dataset through authorized SEER access ",
+    "and save it as 'Neuroblastoma_2010_2015.csv' ",
+    "inside the project's 'data_raw' folder."
+  )
+}
+
+```
+
+## 2. Import the dataset for preparation of data cleaning.
+```{r}
+# Import the raw/original SEER data
+seer_raw<- read_csv(
+  raw_data_path, 
+  col_types = cols(.default = col_character()), 
+  show_col_types = FALSE)
+```
+
+## 3. Examine the structure of the SEER dataset
+```{r}
+# 3.1 Check the number of observations and variables in the dataset
+dim(seer_raw)
+
+# 3.2 Display the original variable names in the dataset
+names(seer_raw)
+
+```
+## 4. Examine the distribution of key variables
+```{r}
+# 4.1 Check the distribution of year of diagnosis
+table(seer_raw$`Year of diagnosis`, useNA = "ifany")
+
+# 4.2 Check the age categories in the original SEER dataset
+table(seer_raw$`Age recode with single ages and 90+`, useNA= "ifany")
+
+# 4.3 Check the distribution of the vital status at the study cutoff
+table(seer_raw$`Vital status recode (study cutoff used)`, useNA = "ifany")
+
+# 4.4 Check the distribution of the county-level median household income variable
+table(seer_raw$`Median household income inflation adj to 2024`, useNA = "ifany")
+
+# 4.5 Check the distribution of the survival months variable with missing or unknown survival months
+sum(
+  is.na(seer_raw$`Survival months`) |
+    seer_raw$`Survival months` %in% c("", "Unknown"))
+
+# 4.6 Check the childhood cancer classification variable
+table(seer_raw$`ICCC site recode 3rd edition/IARC 2017`, useNA = "ifany")
+
+# 4.7 Check the by primary tumor sequence numbers
+table(seer_raw$`Sequence number`, useNA = "ifany")
+
+# 4.8 Check the tumor histology and malignant behavior variable
+table(seer_raw$`ICD-O-3 Hist/behav, malignant`, useNA= "ifany")
+```
+## 5. Create a different working dataset for cleaning and recoding; leaving the original dataset untouched
+```{r}
+# 5.1 Create a separate copy data set preserving the original imported dataset
+seer_clean<- seer_raw
+
+# 5.2 Check the dimensions of the new dataset
+dim(seer_clean)
+```
+## 6. Rename the variables in the dataset
+```{r}
+# 6.1 Rename the original SEER variables for easier reference and analysis
+seer_recode<- seer_clean %>%
+  rename(patient_id = `Patient ID`,
+         dx_year = `Year of diagnosis`,
+         age_at_dx = `Age recode with single ages and 90+`,
+         sex = `Sex`,
+         race_ethnicity = `Race and origin recode (NHW, NHB, NHAIAN, NHAPI, Hispanic)`,
+         county_income = `Median household income inflation adj to 2024`,
+         stage_at_diagnosis = `Combined Summary Stage with Expanded Regional Codes (2004+)`,
+         survival_months = `Survival months`,
+         vital_status = `Vital status recode (study cutoff used)`,
+         cause_specific_death = `SEER cause-specific death classification`,
+         ICCC3 = `ICCC site recode 3rd edition/IARC 2017`,
+         sequence_number = `Sequence number`,
+         diagnostic_confirmation = `Diagnostic Confirmation`,
+         histology_behavior = `ICD-O-3 Hist/behav, malignant`)
+
+# 6.2 Verify the name changes
+names(seer_recode)
+
+# 6.3 Check the dataset dimensions after rename
+dim (seer_recode)
+```
+## 7. Examine the variables in the dataset
+```{r}
+# 7.1 Check the data type for each variable in the dataset
+vapply(seer_recode, class, character(1))
+
+# 7.2 Count missing values for each variables in the dataset
+colSums(is.na(seer_recode))
+
+names(seer_recode)[grepl("survival", names(seer_recode))]
+```
+## 8. Convert diagnosis year variable from character to numeric 
+```{r}
+# 8.1  Convert selected character variables to numeric
+seer_recode <- seer_recode %>%
+  mutate(
+        dx_year = as.numeric(dx_year), #Convert diagnosis year to numeric
+        age_numeric = readr::parse_number(age_at_dx), #Create numeric age at diagnosis
+        survival_months_num = as.numeric(
+      dplyr::na_if(survival_months, "Unknown"))) #Convert survival months to numeric; treating "Unknown" as a missing value
+
+# 8.2 Verify the data types of the converted variables
+sapply(
+  seer_recode[, c("dx_year", "age_numeric", "survival_months_num")],
+  class)
+
+# 8.3 Check the distribution of diagnosis year
+table(seer_recode$dx_year, useNA = "ifany")
+
+# 8.4 Check the distribution of numeric age at diagnosis
+table(seer_recode$age_numeric, useNA = "ifany")
+
+# 8.5 summarize survival time in months
+summary(seer_recode$survival_months_num)
+
+# 8.6 Check missing values in the converted variables
+colSums(is.na(
+  seer_recode[, c("dx_year", "age_numeric", "survival_months_num")]))
+
+```
+## 9. Categorize age at diagnosis
+```{r}
+# 9.1 Create four age categories and convert them to factor variable
+seer_recode<- seer_recode %>%
+  mutate(
+    age_group = case_when(
+    age_numeric == 0~ "under 1 year",
+    age_numeric >= 1 & age_numeric <= 4 ~ "1-4 years",
+    age_numeric >= 5 & age_numeric <= 9 ~ "5-9 years",
+    age_numeric >= 10 & age_numeric <= 14 ~ "10-14 years",
+    TRUE ~ NA_character_
+  ),
+  age_group = factor(
+    age_group, levels = c(
+      "under 1 year", 
+      "1-4 years", 
+      "5-9 years", 
+      "10-14 years")))
+
+# 9.2 verify the age-group categories and their order
+levels(seer_recode$age_group)
+
+# 9.3 Check the distribution age-groups
+table(seer_recode$age_group, useNA = "ifany")
+
+# 9.4 Check for unclassified or missing age-group observation
+sum(is.na(seer_recode$age_group))
+```
+## 10. Examine and recode sex variable
+```{r}
+# 10.1 Convert sex to a factor variable with Female as the reference category
+seer_recode<- seer_recode %>%
+  mutate(sex = factor(sex, levels = c("Female", "Male")))
+
+# 10.2 Verify the factor levels
+levels(seer_recode$sex)
+
+# 10.3 Check the distribution of sex
+table(seer_recode$sex)
+
+# 10.4 Check for missing values in the sex variable
+sum(is.na(seer_recode$sex))
+
+```
+## 11. Examine and recode the Race/Ethnicity variable
+```{r}
+# 11.1 Examine the distribution of the race/ethnicity variable
+table(seer_recode$race_ethnicity, useNA = "ifany")
+
+# 11.2 Count the number of distinct race/ethnicity categories in the dataset
+dplyr::n_distinct(seer_recode$race_ethnicity)
+
+# 11.3 Convert race/ethnicity into a categorical factor variable with Non-Hispanic White as the reference category
+seer_recode<- seer_recode %>%
+  mutate(race_ethnicity = factor(
+    race_ethnicity, levels = c(
+      "Non-Hispanic White", 
+      "Non-Hispanic Black", 
+      "Non-Hispanic American Indian/Alaska Native", 
+      "Non-Hispanic Asian or Pacific Islander", 
+      "Hispanic (All Races)", 
+      "Non-Hispanic Unknown Race")))
+
+# 11.4 Verify the factor levels and the reference category
+levels(seer_recode$race_ethnicity)
+
+# 11.5 Verify the distribution after recoding the race/ethnicity variable
+table(seer_recode$race_ethnicity, useNA = "ifany")
+
+# 11.6 Check whether any observation was left unclassified or missing after recoding the race/ethnicity variable
+sum(is.na(seer_recode$race_ethnicity))
+```
+## 12. Regroup Race/Ethnicity
+- The Non-Hispanic American Indian/Alaska Native and Non-Hispanic Asian or Pacific Islander categories have very few observations. Therefore, I will combine these two categories into one category called "Non-Hispanic Other Race" for the final analysis.
+```{r}
+# 12.1 Create a new race/ethnicity variable with the two categories combined
+seer_recode<- seer_recode %>%
+  mutate(
+    race_group = case_when(
+      race_ethnicity == "Non-Hispanic White" ~ "Non-Hispanic White",
+      race_ethnicity == "Non-Hispanic Black" ~ "Non-Hispanic Black",
+      race_ethnicity == "Hispanic (All Races)" ~ "Hispanic",
+      race_ethnicity %in% c(
+        "Non-Hispanic American Indian/Alaska Native","Non-Hispanic Asian or Pacific Islander") ~ "Non-Hispanic Other Race",
+      TRUE ~ NA_character_
+    ),
+    race_group = factor(
+      race_group, levels = c(
+        "Non-Hispanic White", 
+        "Non-Hispanic Black", 
+        "Hispanic", 
+        "Non-Hispanic Other Race")
+    ) # Set Non-Hispanic White as the reference category
+  )
+# 12.2 Verify the new variable and its levels
+levels(seer_recode$race_group)
+
+# 12.3 Check the distribution of the new variable
+table(seer_recode$race_group, useNA = "ifany")
+
+# 12.4 Check for any missing values in the new variable
+sum(is.na(seer_recode$race_group))
+
+# 12.5 Compare the distribution of the original race/ethnicity variable and the new race_group variable
+table(
+  seer_recode$race_ethnicity, 
+  seer_recode$race_group,
+  useNA = "ifany")
+```
+## 13. Examine and recode the County-level Median Household Income variable
+```{r}
+# 13.1 Check the original county-level median household income category
+table(seer_recode$county_income, useNA = "ifany")
+
+# 13.2 Check the number of distinct income categories
+dplyr::n_distinct(seer_recode$county_income)
+
+# 13.3 Check for missing values
+sum(is.na(seer_recode$county_income))
+
+# 13.4 Create a new ordered income category, preserving the original county-level income variable
+seer_recode <- seer_recode %>%
+  mutate(
+    income_category = factor(
+      county_income,
+      levels = c(
+        "< $40,000",
+        "$40,000 - $44,999",
+        "$45,000 - $49,999",
+        "$50,000 - $54,999",
+        "$55,000 - $59,999",
+        "$60,000 - $64,999",
+        "$65,000 - $69,999",
+        "$70,000 - $74,999",
+        "$75,000 - $79,999",
+        "$80,000 - $84,999",
+        "$85,000 - $89,999",
+        "$90,000 - $94,999",
+        "$95,000 - $99,999",
+        "$100,000 - $109,999",
+        "$110,000 - $119,999",
+        "$120,000+"
+      ), ordered = TRUE))
+
+# 13.5 Check the order of the new income category
+levels(seer_recode$income_category)
+
+# 13.6 Check the distribution of the new variable
+table(seer_recode$income_category)
+
+# 13.7 Check for any missing values in the new variable
+sum(is.na(seer_recode$income_category))
+
+```
+## 14. Examine and recode stage at diagnosis variable
+```{r}
+# 14.1 Check the original SEER stage categories 
+table(seer_recode$stage_at_diagnosis, useNA = "ifany")
+
+# 14.2 Check how many distinct stage categories are in the dataset
+dplyr::n_distinct(seer_recode$stage_at_diagnosis)
+
+# 14.3 Create new 4 stage category combining the three regional categories into one
+seer_recode<- seer_recode %>%
+  mutate(
+    stages = case_when(
+      stage_at_diagnosis == "Localized only" ~ "Localized",  # localized disease
+      stage_at_diagnosis %in% c( 
+        "Regional by direct extension only", 
+        "Regional lymph nodes involved only", 
+        "Regional by both direct extension and lymph node involvement") ~ "Regional",  # Combining the three regional categories to one 
+      stage_at_diagnosis == "Distant site(s)/node(s) involved" ~"Distant", # distant categories
+      stage_at_diagnosis == "Unknown/unstaged/unspecified/DCO" ~ "Unknown", # unknown or unclassified categories
+      TRUE ~ NA_character_
+    ),
+    stages = factor(
+      stages, levels = c("Localized", "Regional", "Distant", "Unknown"))) # Convert the new variable as factor with Localized as the reference category
+
+# 14.4 Verify the factor levels and reference category 
+levels(seer_recode$stages)
+
+# 14.5 Check the frequency of the new stage variable
+table(seer_recode$stages, useNA = "ifany")
+
+# 14.6 Check if any observation was left unclassified
+sum(is.na(seer_recode$stages))
+```
+## 15. Examine survival months variable and investigate the missing survival month values
+```{r}
+# 15.1 Check the survival months variable
+summary(seer_recode$survival_months_num)
+
+# 15.2 Create an indicator variable for missing survival months (3 patients have unknown survival months)
+seer_recode <- seer_recode %>%
+  mutate(
+    survvival_time_missing = is.na(survival_months_num))
+
+# 15.3 Count observations with missing survival time
+table(seer_recode$survvival_time_missing, useNA = "ifany")
+
+# 15.4 Check the vital status by survival month missing indicator (survival-time missing)
+table(seer_recode$survvival_time_missing, 
+      seer_recode$vital_status, useNA = "ifany")
+
+## the three observations have unknown survival months even though their vital status shows them as "Dead". Since the timing of the event (death) could not be determined, these three observations will later be removed/excluded from the data set.
+
+# 15.5 Check the original values for missing survival time
+table(seer_recode$survival_months[seer_recode$survvival_time_missing], useNA = "ifany")
+```
+## 16. Examine and recode the vital status variable
+```{r}
+# 16.1 Check vital status at the SEER study cutoff period
+table(seer_recode$vital_status, useNA = "ifany")
+
+# 16.2 Create a binary vital status (death) indicator for overall survival. 0= Alive, 1= Dead, and NA= missing or unknown vital status)
+seer_recode <- seer_recode %>%
+  mutate(
+    death_event = case_when(
+      vital_status == "Dead" ~ 1,
+      vital_status == "Alive" ~ 0,
+      TRUE ~ NA_integer_))
+
+# 16.4 Check the distribution of the new death indicator variable
+table(seer_recode$death_event, useNA = "ifany")
+
+# 16.3 Check the recoding against the original vital status variable
+table(seer_recode$vital_status, 
+      seer_recode$death_event, 
+      useNA= "ifany")
+```
+## 17. Examine Survival-time relative to the Three-Year Landmark
+```{r}
+# 17.1 Classify patients by survival time relative to the 36-month landmark.
+seer_recode %>%
+  mutate(
+    survival_period = case_when(
+      is.na(survival_months_num) ~ "Unknown",
+      survival_months_num < 36 ~ "Before 36 months",
+      survival_months_num == 36 ~ "Exactly 36 months",
+      survival_months_num > 36 & survival_months_num < 96 ~ "37-95 months",
+      survival_months_num == 96 ~ "Exactly 96 months",
+      survival_months_num >= 96 ~ "After 96 months"
+    )
+  ) %>%
+  count(survival_period, vital_status)
+```
+## 18. Now create the 36-month survived cohort
+- The study uses a 36-months landmark and evaluates survival for an additional 60 months, ending at 96 months after diagnosis.
+- Patients with unknown survival time or fewer than 36 months of follow-up are not eligible and cannot be included in the cohort.
+- Patients with exactly 36 months of follow-up are also excluded because they have zero recorded post-landmark follow-up.
+```{r}
+# 18.1 Identify patients with at least 36 recorded months of survival or follow-up after diagnosis.
+seer_recode<- seer_recode %>%
+  mutate(
+    eligible = !is.na(survival_months_num) &
+      survival_months_num >=36)
+
+# 18.2 Create a separate data set that contains the eligible patients
+seer_cohort <- seer_recode %>%
+  filter(eligible)
+
+# 18.3 Check number of patients in the cohort
+nrow(seer_cohort)
+
+# 18.4 Check the vital status among patients in the new cohort data set
+table(seer_cohort$vital_status, useNA = "ifany")
+
+# 18.5 check patients with exactly 36 recorded months. These patients will be excluded from the final analysis cohort because they have zero recorded post-landmark follow-up.
+sum(seer_cohort$survival_months_num ==36)
+```
+## 19. Create survival time and event variables
+```{r}
+# 19.1 Create the final analysis cohort with positive follow up beyond the 36 months landmark
+seer_analysis_cohort <- seer_cohort %>%
+  filter(survival_months_num >36)%>%
+  mutate(
+    time_post36 = pmin(survival_months_num, 96) - 36,# Calculate the post-landmark survival time in months, capping at 96 months
+    event_post36 = if_else(
+      death_event == 1 & survival_months_num <= 96,# Create a new event variable for post-landmark survival, where 1= death and 0= censored
+      1,0))
+
+# 19.2 Check the number of patients in the analysis dataset
+nrow(seer_analysis_cohort)
+
+# 19.3 Check the post-landmark survival time
+summary(seer_analysis_cohort$time_post36)
+
+
+# 19.4 Count the number of deaths and censored observations in the analysis dataset
+table(seer_analysis_cohort$event_post36, useNA = "ifany")
+
+# 19.5 Check for any missing values in the new variables
+colSums(is.na(
+  seer_analysis_cohort[, c("time_post36", "event_post36")]
+))
+
+# 19.6 Check the percentage of deaths and censored observations in the analysis dataset
+round(
+  prop.table(table(seer_analysis_cohort$event_post36)) * 100,2)
+```
+## 20. Examine the County-level Median Houshold income in the final analysis cohort
+```{r}
+# 20.1 Check the distribution of the original county-level income in the final analysis dataset
+table(seer_analysis_cohort$income_category, useNA = "ifany")
+
+# 20.2 Check the cumulative number of patients in each income category
+cumsum(table(seer_analysis_cohort$income_category))
+
+# 20.3 Check for any missing income values in the analysis cohort
+sum(is.na(seer_analysis_cohort$income_category))
+```
+## 21. Create a binary county-level income variable for the final analysis cohort
+- The median income category in the final analysis cohort is $75,000-$79,999. Therefore a cutoff point of $80,000 is selected to create a binary income variable. The first 9 categories (income below $80,000) are combined into a "Lower income" group, and the last 7 categories (income $80,000 and above) are combined into a "Higher income" group.
+```{r}
+# 21.1 Check if income category is ordered correctly
+levels(seer_analysis_cohort$income_category)
+
+# 21.2 Create binary income category using $80,000 as a cutoff point
+seer_analysis_cohort<- seer_analysis_cohort %>%
+  mutate(
+    income_group = case_when(
+      as.integer(income_category) <= 9 ~ "Lower income", # the first 9 categories (category income below $80,000)
+      as.integer(income_category) >= 10 ~ "Higher income", # category 10-16 (category income $80,000 and above)
+      TRUE ~ NA_character_
+    ),
+    income_group = factor(
+      income_group, levels = c ("Higher income", "Lower income"))) # Convert the new variable as factor using the Higher income as reference category
+
+# 21.3 Check the frequencies of the new variable
+table(seer_analysis_cohort$income_group, useNA = "ifany")
+
+# 21.4 Calculate the percentage of patients in each income group.
+round(
+  prop.table(table(seer_analysis_cohort$income_group)) * 100,
+  1
+)
+# 21.5 Check classification against the original income category variable
+table(
+  seer_analysis_cohort$income_category,
+  seer_analysis_cohort$income_group,
+  useNA = "ifany")
+```
+## 22. Examine death events across county-level income groups
+```{r}
+# Cross tabulate the income_group and death_event
+table(
+  seer_analysis_cohort$income_group,
+  seer_analysis_cohort$event_post36
+)
+
+```
+## 23. Export the cleaned analysis ready data set
+```{r}
+# 23.1 Confirm the final data set dimensions
+dim(seer_analysis_cohort)
+
+# 23.2 Define file paths using the project root directory
+csv_path <- here::here(
+  "data_clean", "seer_analysis_cohort.csv")
+
+rds_path <- here::here(
+  "data_clean", "seer_analysis_cohort.rds")
+
+# 23.3 Export the final data set as csv file
+readr:: write_csv(
+  seer_analysis_cohort, csv_path)
+# 23.4 Export the final data set as RDS file
+saveRDS(seer_analysis_cohort, rds_path)
+
+# 23.5 Verify that both files were saved successfully
+file.exists(csv_path)
+file.exists(rds_path)
+```
+## 24. Generate the data-cleaning and cohort-selection flowchart
+```{r}
+# Load package for creating flowcharts
+pacman::p_load(DiagrammeR)
+
+# 24.1 Calculate cohort-selection counts
+
+n_original <- nrow(seer_recode)
+
+n_unknown <- sum(
+  is.na(seer_recode$survival_months_num)
+)
+
+n_before36 <- sum(
+  seer_recode$survival_months_num < 36,
+  na.rm = TRUE
+)
+
+n_landmark <- nrow(seer_cohort)
+
+n_exact36 <- sum(
+  seer_cohort$survival_months_num == 36
+)
+
+# Use the correct final analysis dataset name
+n_analysis <- nrow(seer_analysis_cohort)
+
+n_deaths <- sum(
+  seer_analysis_cohort$event_post36 == 1
+)
+
+n_censored <- sum(
+  seer_analysis_cohort$event_post36 == 0
+)
+
+n_lower <- sum(
+  seer_analysis_cohort$income_group == "Lower income"
+)
+
+n_higher <- sum(
+  seer_analysis_cohort$income_group == "Higher income"
+)
+
+# 24.2 Verify cohort-selection counts
+stopifnot(
+  n_original == n_unknown + n_before36 + n_landmark,
+  n_landmark == n_exact36 + n_analysis,
+  n_analysis == n_deaths + n_censored,
+  n_analysis == n_lower + n_higher
+)
+
+# 24.3 Create the flowchart
+flowchart <- sprintf('
+digraph cohort_flow {
+  graph [
+    layout = dot,
+    rankdir = TB,
+    nodesep = 0.5,
+    ranksep = 0.7
+  ]
+  node [
+    shape = box,
+    style = "rounded,filled",
+    fillcolor = "#EDF3F8",
+    color = "#54718B",
+    fontname = Helvetica,
+    fontsize = 12,
+    margin = 0.2
+  ]
+  edge [
+    color = "#64748B",
+    arrowsize = 0.8
+  ]
+  original [
+    label = "Original SEER neuroblastoma dataset\\n(n = %d)"
+  ]
+  cleaning [
+    label = "Data cleaning and variable recoding\\nAge, sex, race, stage, income, survival time, vital status"
+  ]
+  unknown [
+    label = "Excluded: Unknown survival time\\n(n = %d)",
+    fillcolor = "#FCE8E6"
+  ]
+
+  before36 [
+    label = "Excluded: Fewer than 36 recorded months\\n(n = %d)",
+    fillcolor = "#FCE8E6"
+  ]
+  landmark [
+    label = "Reached at least 36 recorded months\\n(n = %d)"
+  ]
+
+  exact36 [
+    label = "Excluded: Exactly 36 recorded months\\n(n = %d)",
+    fillcolor = "#FCE8E6"
+  ]
+  analysis [
+    label = "Final analysis cohort: >36 months\\n(n = %d)",
+    fillcolor = "#D9F2E6",
+    color = "#228B62",
+    penwidth = 2
+  ]
+  outcome [
+    label = "Post-landmark outcome\\nDeaths: %d | Censored: %d"
+  ]
+  income [
+    label = "County-level income groups\\nLower: %d | Higher: %d"
+  ]
+  original -> cleaning
+  cleaning -> unknown [label = "Exclude"]
+  cleaning -> before36 [label = "Exclude"]
+  cleaning -> landmark [label = "Retain"]
+  landmark -> exact36 [label = "Exclude"]
+  landmark -> analysis [label = "Retain"]
+
+  analysis -> outcome
+  analysis -> income
+}
+',
+n_original,
+n_unknown,
+n_before36,
+n_landmark,
+n_exact36,
+n_analysis,
+n_deaths,
+n_censored,
+n_lower,
+n_higher
+)
+
+# 24.4 Display the flowchart
+DiagrammeR::grViz(flowchart)
+
+# 24.5 Export the cohort-selection flowchart as a PNG image
+# Convert the DiagrammeR flowchart to SVG
+diagram <- DiagrammeR::grViz(flowchart)
+
+svg_code <- DiagrammeRsvg::export_svg(diagram)
+
+# Define the output file path
+png_path <- here::here(
+  "outputs",
+  "neuroblastoma_cohort_flowchart.png"
+)
+
+# Ensure the output folder exists
+dir.create(dirname(png_path), recursive = TRUE, showWarnings = FALSE)
+
+# Export as high-resolution PNG
+rsvg::rsvg_png(
+  charToRaw(svg_code),
+  file = png_path,
+  width = 2400
+)
+
+# Verify that the image was saved
+file.exists(png_path)
+
+# Display the full file path
+png_path
+
+```
