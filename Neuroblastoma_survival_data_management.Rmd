@@ -41,7 +41,6 @@ if (!file.exists(raw_data_path)) {
 }
 
 ```
-
 ## 2. Import the dataset for preparation of data cleaning.
 ```{r}
 # Import the raw/original SEER data
@@ -232,7 +231,7 @@ table(seer_recode$race_ethnicity, useNA = "ifany")
 # 11.6 Check whether any observation was left unclassified or missing after recoding the race/ethnicity variable
 sum(is.na(seer_recode$race_ethnicity))
 ```
-## 12. Regroup Race/Ethnicity
+## 12. Re-group Race/Ethnicity
 - The Non-Hispanic American Indian/Alaska Native and Non-Hispanic Asian or Pacific Islander categories have very few observations. Therefore, I will combine these two categories into one category called "Non-Hispanic Other Race" for the final analysis.
 ```{r}
 # 12.1 Create a new race/ethnicity variable with the two categories combined

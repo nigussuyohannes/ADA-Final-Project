@@ -3,7 +3,7 @@
 ## Project Description
 This repository contains R Markdown code for the Advanced Data Analysis final 
 project using data from the National Cancer institute's Surveillance, Epidemiology,
-and End Results Program (SEER). The studyexamines the association between county-level 
+and End Results Program (SEER). The study examines the association between county-level 
 median household income and mortality after a 36-month survival landmark among
 children diagnosed with neuroblastoma in 2010-2915.
 
@@ -16,7 +16,7 @@ Cox proportional hazards regression, model diagnostics, and restricted mean surv
 - 'Neuroblastoma_survival_data_management.Rmd': this file imports and cleans the SEER
 export. It also applies eligibility criteria, creates and recodes analysis variables and
 prepares the study cohort.
-- 'scripts/Neuroblastoma_survival_analysis.Rmd': this file performs the statistical analysis
+- 'Neuroblastoma_survival_analysis.Rmd': this file performs the statistical analysis
 and generates tables and figures.
 - 'Neuroblastoma_survival_DAG.png': this is the Directed Acyclic Graph of the hypothesized 
 relationship among variables.
