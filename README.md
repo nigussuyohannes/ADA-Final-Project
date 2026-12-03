@@ -13,15 +13,27 @@ Cox proportional hazards regression, model diagnostics, and restricted mean surv
 
 ## Files Included
 - 'README.md': this is the project overview and instructions for reproducibility.
+
 - 'Neuroblastoma_survival_data_management.Rmd': this file imports and cleans the SEER
 export. It also applies eligibility criteria, creates and recodes analysis variables and
 prepares the study cohort.
+
+-- 'Neuroblastoma_survival_data_management.html': Knitted HTML report documenting the data
+cleaning and cohort selection process
+
 - 'Neuroblastoma_survival_analysis.Rmd': this file performs the statistical analysis
 and generates tables and figures.
+
+- 'Neuroblastoma_survival_analysis.html': Knitted HTML report presenting the statistical
+analysis steps and results.
+
 - 'Neuroblastoma_survival_DAG.png': this is the Directed Acyclic Graph of the hypothesized 
 relationship among variables.
-- 'SEER_Neuroblastoma.Rproj': RStudio project file.
-- 'outputs/': Directory for tables, figures, and results generated.
+
+- 'SEER_Neuroblastoma.Rproj': RStudio project configuration file.
+
+- '.gitignore': Excludes original and cleaned individual-level SEER datasets from 
+Git tracking.
 
 ## What The Code Does
 - The analysis has two R markdown scripts.
