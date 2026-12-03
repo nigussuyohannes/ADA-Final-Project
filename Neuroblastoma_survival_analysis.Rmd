@@ -18,7 +18,7 @@ output:
 pacman::p_load(survminer, survival, tidyverse, gtsummary, here, webshot2, flextable, gt, survRM2, ggsurvfit, broom.helpers)
 ```
 
-### DAG
+### Conceptual Framework
 
 ![Directed acyclic graph of the study](Neuroblastoma_survival_DAG.png)
 
@@ -667,7 +667,7 @@ gt::gtsave(
 
 - The global test was also statistically significant (p=0.014) indicating that the PH assumption was not adequately supported for the overall adjusted Cox model.
 
-## 17. Schoenfeld goodness-of-fit-test plots
+## 17. Schoenfeld residuals plots
 ```{r}
 # 17.1 Base R Schoenfeld residual plots
 plot(test.ph1, resid = TRUE)
